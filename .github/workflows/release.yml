@@ -5,16 +5,20 @@ name: Release
 
 # Thin caller - see reusable-release.yml in the collection_skeleton repo.
 #
-# Required repository secrets:
-#   RELEASE_TOKEN  - PAT allowed to push to the protected main branch.
-#   GALAXY_API_KEY - Ansible Galaxy API key for this collection's namespace.
+# Required repository configuration:
+#   RELEASE_APP_CLIENT_ID (variable) - client ID of the silex-collection-release
+#       GitHub App, which pushes the release past branch protection. It has no
+#       private key: it trusts this file, on main, for the events below. Renaming
+#       this file or changing them means updating the app's policy too.
+#   GALAXY_API_KEY (secret) - Ansible Galaxy API key for this collection's namespace.
 on:
-  pull_request:
-    types:
-      - closed
+  push:
+    branches:
+      - main
   # Finishes a release whose commit and tag were pushed but whose publishing
   # failed: Actions > Release > Run workflow, giving that tag. Steps that
-  # already succeeded are skipped.
+  # already succeeded are skipped. Run it from main: the release app trusts no
+  # other branch.
   workflow_dispatch:
     inputs:
       tag:
@@ -36,6 +40,10 @@ jobs:
     # for the reusable workflow's detect job to read.
     if: github.repository != 'SilexDataTeam/silexdata.collection_skeleton'
     uses: SilexDataTeam/silexdata.collection_skeleton/.github/workflows/reusable-release.yml@v1
+    permissions:
+      contents: read
+      id-token: write  # To sign in as the release app.
     with:
       resume-tag: ${{ inputs.tag }}
+      release-app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
     secrets: inherit
