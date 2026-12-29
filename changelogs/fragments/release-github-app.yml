@@ -1,0 +1,3 @@
+---
+trivial:
+  - Release workflow - sign in as the ``silex-collection-release`` GitHub App instead of using a personal access token.
