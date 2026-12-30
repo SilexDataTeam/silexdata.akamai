@@ -71,6 +71,9 @@ def test_paginate_rejects_a_non_object():
         ("SRV", ["0 5 5060 SIP.example.org."], ["0 5 5060 sip.example.org"]),
         ("TXT", ["v=spf1 -all"], ['"v=spf1 -all"']),
         ("txt", ['say "hi"'], ['"say \\"hi\\""']),
+        ("TXT", ["v=DKIM1; p=" + "a" * 300], ['"v=DKIM1; p=' + "a" * 244 + '" "' + "a" * 56 + '"']),
+        ("SPF", ['"v=spf1 " "-all"'], ["v=spf1 -all"]),
+        ("TXT", ['"a\\"b" "c"'], ['a"bc']),
     ],
 )
 def test_same_rdata(record_type, left, right):
@@ -83,6 +86,7 @@ def test_same_rdata(record_type, left, right):
         ("A", ["192.0.2.1"], ["192.0.2.1", "192.0.2.2"]),
         ("A", ["192.0.2.1", "192.0.2.1"], ["192.0.2.1"]),
         ("TXT", ["V=spf1 -all"], ['"v=spf1 -all"']),
+        ("TXT", ["a" * 300], ['"' + "a" * 255 + '" "' + "a" * 44 + '"']),
         ("MX", ["20 mail.example.org"], ["10 mail.example.org"]),
         ("CAA", ['0 issue "Letsencrypt.org"'], ['0 issue "letsencrypt.org"']),
     ],

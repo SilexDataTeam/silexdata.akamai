@@ -25,6 +25,7 @@ CURRENT = {
     "lastModifiedDate": "2026-01-01T00:00:00Z",
 }
 NOT_FOUND = response(404, {"title": "Not Found"})
+SOA = f"{ZONE}/names/example.org/types/SOA"
 
 
 @pytest.fixture(autouse=True)
@@ -41,6 +42,7 @@ def args(**overrides):
 def test_creates_a_primary_zone_and_its_default_records(fake_api, run_module):
     created = {"zone": "example.org", "type": "PRIMARY", "signAndServe": False, "comment": "new", "activationState": "NEW"}
     fake_api.on("GET", ZONE, NOT_FOUND).on("POST", ZONES, response(201, created))
+    fake_api.on("GET", f"{CHANGELIST}/example.org", NOT_FOUND)
     fake_api.on("POST", CHANGELIST, response(201, {"zone": "example.org"})).on("POST", f"{CHANGELIST}/example.org/submit", response(204))
 
     failed, result = run_module(edge_dns_zone, args(comment="new"), diff=True)
@@ -78,19 +80,80 @@ def test_contract_and_group_are_required_to_create(fake_api, run_module, missing
 
 
 def test_no_change_when_the_given_settings_match(fake_api, run_module):
-    fake_api.on("GET", ZONE, response(200, CURRENT))
+    fake_api.on("GET", ZONE, response(200, CURRENT)).on("GET", SOA, response(200, {}))
 
     failed, result = run_module(edge_dns_zone, args(comment="old", sign_and_serve=False))
 
     assert not failed
     assert result["changed"] is False
     assert result["zone"] == CURRENT
+    assert fake_api.sent() == [("GET", ZONE), ("GET", SOA)]
+
+
+def recordsets(*names_and_types):
+    found = [{"name": name, "type": record_type} for name, record_type in names_and_types]
+    return response(200, {"metadata": {"totalElements": len(found)}, "recordsets": found})
+
+
+@pytest.mark.parametrize("leftover", [False, True])
+def test_a_zone_left_without_records_is_finished_on_the_next_run(fake_api, run_module, leftover):
+    fake_api.on("GET", ZONE, response(200, CURRENT)).on("GET", SOA, NOT_FOUND)
+    fake_api.on("GET", f"{CHANGELIST}/example.org", response(200, {"zone": "example.org"}) if leftover else NOT_FOUND)
+    fake_api.on("GET", f"{CHANGELIST}/example.org/recordsets", recordsets(("example.org", "SOA"), ("example.org", "NS")))
+    fake_api.on("POST", CHANGELIST, response(201, {})).on("POST", f"{CHANGELIST}/example.org/submit", response(204))
+
+    failed, result = run_module(edge_dns_zone, args())
+
+    assert not failed
+    assert result["changed"] is True
+    submit = ("POST", f"{CHANGELIST}/example.org/submit")
+    assert fake_api.sent("POST") == ([submit] if leftover else [("POST", CHANGELIST), submit])
+
+
+def test_someone_elses_change_list_is_not_submitted(fake_api, run_module):
+    fake_api.on("GET", ZONE, response(200, CURRENT)).on("GET", SOA, NOT_FOUND)
+    fake_api.on("GET", f"{CHANGELIST}/example.org", response(200, {"zone": "example.org"}))
+    fake_api.on("GET", f"{CHANGELIST}/example.org/recordsets", recordsets(("example.org", "SOA"), ("example.org", "NS"), ("www.example.org", "A")))
+
+    failed, result = run_module(edge_dns_zone, args())
+
+    assert failed
+    assert "Submit or delete that change list" in result["msg"]
+    assert fake_api.sent("POST") == []
+
+
+def test_missing_records_are_left_alone_when_not_wanted(fake_api, run_module):
+    fake_api.on("GET", ZONE, response(200, CURRENT))
+
+    result = run_module(edge_dns_zone, args(initialize_records=False))[1]
+
+    assert result["changed"] is False
     assert fake_api.sent() == [("GET", ZONE)]
+
+
+def test_check_mode_predicts_adding_missing_records(fake_api, run_module):
+    fake_api.on("GET", ZONE, response(200, CURRENT)).on("GET", SOA, NOT_FOUND)
+
+    failed, result = run_module(edge_dns_zone, args(), check_mode=True)
+
+    assert not failed
+    assert result["changed"] is True
+    assert fake_api.sent() == [("GET", ZONE), ("GET", SOA)]
+
+
+def test_the_zone_type_is_compared_without_case(fake_api, run_module):
+    fake_api.on("GET", ZONE, response(200, dict(CURRENT, type="primary"))).on("GET", SOA, response(200, {}))
+
+    failed, result = run_module(edge_dns_zone, args(comment="old"))
+
+    assert not failed
+    assert result["changed"] is False
 
 
 def test_updates_only_what_differs_and_leaves_read_only_fields_out(fake_api, run_module):
     updated = dict(CURRENT, comment="new")
     fake_api.on("GET", ZONE, response(200, CURRENT)).on("PUT", ZONE, response(200, updated))
+    fake_api.on("GET", SOA, response(200, {}))
 
     failed, result = run_module(edge_dns_zone, args(comment="new"), diff=True)
 
@@ -225,13 +288,13 @@ def test_absent_and_missing_is_no_change(fake_api, run_module):
     [(None, {}, True), (CURRENT, {"comment": "new"}, True), (CURRENT, {"comment": "old"}, False), (CURRENT, {"state": "absent"}, True)],
 )
 def test_check_mode_reads_but_never_writes(fake_api, run_module, current, extra, changed):
-    fake_api.on("GET", ZONE, response(200, current) if current else NOT_FOUND)
+    fake_api.on("GET", ZONE, response(200, current) if current else NOT_FOUND).on("GET", SOA, response(200, {}))
 
     failed, result = run_module(edge_dns_zone, args(**extra), check_mode=True)
 
     assert not failed
     assert result["changed"] is changed
-    assert fake_api.sent() == [("GET", ZONE)]
+    assert all(method == "GET" for method, _path in fake_api.sent())
 
 
 @pytest.mark.parametrize(("zone_type", "missing"), [("SECONDARY", "masters"), ("ALIAS", "target")])

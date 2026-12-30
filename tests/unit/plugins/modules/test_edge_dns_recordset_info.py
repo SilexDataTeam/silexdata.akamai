@@ -45,7 +45,7 @@ def test_every_type_for_a_name_keeps_exact_matches(fake_api, run_module):
 
     assert not failed
     assert result["recordsets"] == [WWW_A, www_aaaa]
-    assert fake_api.kwargs("GET", f"{ZONE}/recordsets")[0]["params"] == {"search": "WWW.example.org.", "page": 1, "pageSize": 100}
+    assert fake_api.kwargs("GET", f"{ZONE}/recordsets")[0]["params"] == {"search": "WWW.example.org", "page": 1, "pageSize": 100}
 
 
 def test_filter_by_types(fake_api, run_module):

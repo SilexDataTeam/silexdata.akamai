@@ -10,6 +10,7 @@ from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
 import ipaddress
+import re
 from urllib.parse import quote
 
 from ansible_collections.silexdata.akamai.plugins.module_utils.api import AkamaiApiError
@@ -23,6 +24,7 @@ PAGE_SIZE = 100
 HOSTNAME_TYPES = frozenset(("CNAME", "DNAME", "NS", "PTR"))
 HOSTNAME_LAST_FIELD_TYPES = frozenset(("MX", "SRV"))
 QUOTED_TYPES = frozenset(("TXT", "SPF"))
+QUOTED_STRING = r'"((?:[^"\\]|\\.)*)"'
 
 
 def zone_path(zone):
@@ -64,14 +66,18 @@ def normalize_rdata(record_type, value):
     """Return rdata in the form Edge DNS stores it, so equal records compare equal.
 
     Whitespace runs collapse to one space. TXT and SPF data is compared
-    quoted, as Edge DNS returns it. Addresses are compared in canonical form,
-    and host names case-insensitively without a trailing dot.
+    quoted, as Edge DNS returns it, with adjacent strings joined: DNS limits
+    each string to 255 bytes, so a longer value is stored split, and readers of
+    these records join the strings without a separator. Addresses are compared
+    in canonical form, and host names case-insensitively without a trailing dot.
     """
     record_type = record_type.upper()
     text = " ".join(str(value).split())
     if record_type in QUOTED_TYPES:
         if not text.startswith('"'):
             text = '"' + text.replace('"', '\\"') + '"'
+        elif re.fullmatch(rf"{QUOTED_STRING}(?:\s*{QUOTED_STRING})*", text):
+            text = '"' + "".join(re.findall(QUOTED_STRING, text)) + '"'
         return text
     if record_type in ("A", "AAAA"):
         try:

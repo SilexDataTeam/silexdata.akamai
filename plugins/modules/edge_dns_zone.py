@@ -98,8 +98,11 @@ options:
         type: str
   initialize_records:
     description:
-      - When the task creates a V(PRIMARY) zone, have Edge DNS add default SOA and NS records by creating and
-        submitting a change list, so the zone can be served.
+      - When a V(PRIMARY) zone is new, or exists without an SOA record, have Edge DNS add default SOA and NS records by
+        creating and submitting a change list, so the zone can be served.
+      - An existing zone is checked too, so running the task again finishes a zone whose records could not be added the
+        first time. If such a zone has a change list that holds anything besides its SOA and NS records, the task fails
+        instead of submitting or discarding it.
       - Set V(false) to add your own SOA and NS records instead, for example with
         M(silexdata.akamai.edge_dns_recordset).
     type: bool
@@ -211,6 +214,8 @@ from ansible_collections.silexdata.akamai.plugins.module_utils.edge_dns import (
     ZONES,
     changelist_path,
     get_or_none,
+    paginate,
+    recordset_path,
     zone_path,
 )
 
@@ -251,6 +256,31 @@ def differs(field, wanted, current):
     return wanted != current
 
 
+def needs_records(params, client):
+    """Whether an existing zone still lacks the records that make it servable."""
+    return params["type"] == "PRIMARY" and params["initialize_records"] and get_or_none(client, recordset_path(params["zone"], params["zone"], "SOA")) is None
+
+
+def initialize_records(module, client):
+    """Add default SOA and NS records to a zone that has none.
+
+    A new change list is filled with them; submitting it adds them to the zone.
+    A change list left by an earlier attempt is submitted if it holds nothing else.
+    """
+    zone = module.params["zone"]
+    if get_or_none(client, changelist_path(zone)) is None:
+        client.call("POST", CHANGELISTS, expect=(201,), params={"zone": zone})
+    else:
+        pending = paginate(client, f"{changelist_path(zone)}/recordsets", "recordsets")
+        found = {r.get("type") for r in pending if r.get("name", "").lower().rstrip(".") == zone.lower().rstrip(".")}
+        if len(pending) != 2 or found != {"SOA", "NS"}:
+            module.fail_json(
+                msg=f"Zone {zone} has no SOA record, and its change list holds more or other records than the default SOA and NS. "
+                "Submit or delete that change list, or set initialize_records to false.",
+            )
+    client.call("POST", f"{changelist_path(zone)}/submit", expect=(204,))
+
+
 def create(module, client):
     params = module.params
     missing = [name for name in ("contract_id", "group_id") if not params[name]]
@@ -262,10 +292,7 @@ def create(module, client):
         return zone
     created = client.call("POST", ZONES, expect=(201,), params={"contractId": params["contract_id"], "gid": params["group_id"]}, json=zone)[1]
     if params["type"] == "PRIMARY" and params["initialize_records"]:
-        # A new change list is filled with default SOA and NS records;
-        # submitting it adds them to the zone.
-        client.call("POST", CHANGELISTS, expect=(201,), params={"zone": params["zone"]})
-        client.call("POST", f"{changelist_path(params['zone'])}/submit", expect=(204,))
+        initialize_records(module, client)
     return created or zone
 
 
@@ -378,12 +405,16 @@ def main():
             result["changed"] = True
             after = create(module, client)
         else:
-            if current.get("type") != params["type"]:
+            if str(current.get("type")).upper() != params["type"]:
                 module.fail_json(
                     msg=f"Zone {params['zone']} is a {current.get('type')} zone, not {params['type']}. Edge DNS cannot change a zone's type here.",
                     zone=current,
                 )
             result["changed"], after = update(module, client, current)
+            if needs_records(params, client):
+                if not module.check_mode:
+                    initialize_records(module, client)
+                result["changed"] = True
     except AkamaiRequestError as exc:
         module.fail_json(msg=str(exc), **result)
     except AkamaiApiError as exc:

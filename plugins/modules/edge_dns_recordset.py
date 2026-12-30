@@ -56,7 +56,8 @@ options:
         or V(v=spf1 -all).
       - Required when O(state=present).
       - Records are compared in any order. Before comparing, runs of whitespace become one space, TXT and SPF data is
-        quoted the way Edge DNS returns it, addresses are put in canonical form, and host names are compared without
+        quoted the way Edge DNS returns it and its strings are joined, so a value split into 255-byte strings equals the
+        same value in one piece, addresses are put in canonical form, and host names are compared without
         case or a trailing dot.
     type: list
     elements: str

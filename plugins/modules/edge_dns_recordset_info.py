@@ -150,7 +150,8 @@ def main():
             # The API's search matches substrings, so narrow by name with it
             # and keep exact matches below.
             if params["search"] or params["name"]:
-                query["search"] = params["search"] or params["name"]
+                # Edge DNS stores names without a trailing dot.
+                query["search"] = params["search"] or params["name"].rstrip(".")
             recordsets = paginate(client, f"{zone_path(params['zone'])}/recordsets", "recordsets", query)
             if params["name"]:
                 recordsets = [r for r in recordsets if names_match(r.get("name", ""), params["name"])]

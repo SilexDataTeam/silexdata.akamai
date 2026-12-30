@@ -2,6 +2,27 @@
 # Live tests against the disposable test zone, which they create first and
 # delete afterwards. They run only when setup_akamai_changes_enabled is true.
 
+# Checked outside the block below, whose cleanup deletes the zone: a zone that
+# the tests did not create must never reach it.
+- name: Expected-return-values | Require that the test zone does not exist yet
+  when: edge_dns_recordset_info_changes_enabled | bool
+  block:
+    - name: Expected-return-values | Look the test zone up
+      silexdata.akamai.edge_dns_zone_info:
+        zone: "{{ edge_dns_recordset_info_test_zone }}"
+        edge_auth: "{{ edge_dns_recordset_info_edge_auth }}"
+        max_retries: 3
+      register: edge_dns_recordset_info_existing_zone
+
+    - name: Expected-return-values | Assert the test zone does not exist
+      ansible.builtin.assert:
+        that:
+          - edge_dns_recordset_info_existing_zone.zones == []
+        fail_msg: >-
+          Zone {{ edge_dns_recordset_info_test_zone }} already exists. These tests delete the zone they create, so
+          setup_akamai_test_zone must name a zone that does not exist.
+        success_msg: "The test zone does not exist yet."
+
 - name: Expected-return-values | Record set lookups
   when: edge_dns_recordset_info_changes_enabled | bool
   block:
