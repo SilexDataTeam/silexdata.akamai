@@ -40,9 +40,10 @@ Pass them in one of two ways:
 - `edge_auth` - a dictionary with `host`, `client_token`, `client_secret`
   and `access_token`.
 
-An API client that manages several accounts sets `account_switch_key`. The
-`AKAMAI_ACCOUNT_KEY` environment variable and `account_key` in the `.edgerc`
-section are not used before 2.0.0; the module warns when it finds one.
+An API client that manages several accounts sets `account_switch_key`. If
+that is not set, the module uses the `AKAMAI_ACCOUNT_KEY` environment
+variable, then `account_key` in the `.edgerc` section. Set it to an empty
+string to use neither.
 
 ## Options
 
@@ -55,12 +56,13 @@ section are not used before 2.0.0; the module warns when it finds one.
 | `src` | File to send as the request body instead of `body` |
 | `body_format` | `json` (default) or `raw`, which sends the body unchanged |
 | `headers` | Extra request headers, such as `If-Match` or `PAPI-Use-Prefixes` |
-| `status_code` | HTTP statuses that count as success |
+| `status_code` | HTTP statuses that count as success; without it, every status of 400 or above fails |
 | `max_retries`, `retry_on_status`, `retry_delay`, `retry_max_delay` | Retry rate-limited (`429`) and unavailable (`503`) responses with backoff |
 
-The response body comes back in `msg`: parsed JSON, `{}` when the body is
-empty (for example `204 No Content`), or text when it is not JSON. The
-module also returns `status`, `url`, `request_attempts` and `response_headers`.
+The response body comes back in `msg` and `response_body`: parsed JSON,
+`{}` when the body is empty (for example `204 No Content`), or text when it
+is not JSON. On failure, `msg` describes the error instead. The module also
+returns `status`, `url`, `request_attempts` and `response_headers`.
 
 ## Example: an Edge DNS zone
 
@@ -93,22 +95,20 @@ module also returns `status`, `url`, `request_attempts` and `response_headers`.
     edge_config: ~/.edgerc
 ```
 
-## Changes in 1.2.0, and what 2.0.0 will change
+## Upgrading from 1.x to 2.0.0
 
-- **`body` takes data directly.** Before 1.2.0 it had to be the path of a
-  JSON file. A path still works but is deprecated; use `src` instead.
-  2.0.0 will treat a string `body` as the body itself.
-- **Set `status_code`.** Without it, only `400`, `401` and `404` fail the
-  task, as before, and any other status of 400 or above is treated as
-  success with a deprecation warning. From 2.0.0, every status of 400 or
-  above will fail unless `status_code` lists it.
-- **`headers` is sent.** It used to be accepted and ignored. A value that
-  is not a dictionary is still ignored, with a deprecation warning, and will
-  fail from 2.0.0.
-- **Set `account_switch_key`** if the environment sets `AKAMAI_ACCOUNT_KEY`
-  or the `.edgerc` section has `account_key`. Both are ignored, with a
-  deprecation warning, until 2.0.0 starts to send them. Set it to an empty
-  string to keep using the API client's own account.
+| 1.x | 2.0.0 |
+| --- | --- |
+| `body: /path/to/file.json` read the file | `src: /path/to/file.json`; a string `body` is the body itself |
+| Without `status_code`, only `400`, `401` and `404` failed | Without `status_code`, every status of 400 or above fails |
+| `headers` that were not a dictionary were ignored | `headers` must be a dictionary |
+| `AKAMAI_ACCOUNT_KEY` and the `.edgerc` `account_key` were ignored | Without `account_switch_key`, they choose the account that requests apply to; set `account_switch_key: ""` to use neither |
+| A failed task's `msg` was the error body | A failed task's `msg` describes the error, such as `HTTP 409 Conflict: Zone already exists`; the error body is in `response_body` |
+| `silexdata.akamai.akamai` redirected to `manage_akamai` | `silexdata.akamai.akamai` is removed; use `silexdata.akamai.manage_akamai` |
+
+1.2.0 warns about the first four wherever a task relies on them, so a
+playbook that runs on 1.2.0 without deprecation warnings needs only the
+last two rows checked.
 
 ## Acknowledgements
 

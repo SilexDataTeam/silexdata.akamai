@@ -9,14 +9,13 @@ from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
 
-import os
 import random
 import time
 import traceback
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin
 
-from ansible.module_utils.basic import missing_required_lib
+from ansible.module_utils.basic import env_fallback, missing_required_lib
 
 REQUESTS_IMP_ERR = None
 try:
@@ -56,6 +55,7 @@ AUTH_ARGUMENT_SPEC = {
         "required": False,
         "type": "str",
         "no_log": False,
+        "fallback": (env_fallback, ["AKAMAI_ACCOUNT_KEY"]),
     },
 }
 
@@ -109,16 +109,22 @@ def retry_after_seconds(response, now=None):
 def open_session(params):
     """Return an EdgeGrid-signed requests session, the API base URL and the account switch key.
 
-    The account switch key is only ever the account_switch_key option; see
-    unused_account_switch_key for the other places Akamai's tools read it from.
+    The account switch key is the account_switch_key option (or the
+    AKAMAI_ACCOUNT_KEY environment variable), falling back to the edgerc
+    section's account_key, as Akamai's EdgeGrid documentation describes.
+    The EdgeGrid library itself never reads account_key. An empty string sends
+    no key and stops the fallback.
     """
     session = requests.Session()
+    account_switch_key = params.get("account_switch_key")
 
     if params["edge_config"]:
         edgerc = EdgeRc(params["edge_config"])
         section = params["section"]
         baseurl = f"https://{edgerc.get(section, 'host')}"
         session.auth = EdgeGridAuth.from_edgerc(edgerc, section)
+        if account_switch_key is None:
+            account_switch_key = edgerc.get(section, "account_key", fallback=None)
 
     if params["edge_auth"]:
         baseurl = f"https://{params['edge_auth']['host']}"
@@ -128,23 +134,7 @@ def open_session(params):
             access_token=params["edge_auth"]['access_token'],
         )
 
-    return session, baseurl, params.get("account_switch_key") or None
-
-
-def unused_account_switch_key(params):
-    """Name the place an account switch key is set that 1.x ignores and 2.0.0 will use, or None.
-
-    Sending such a key would point an existing playbook at another account, so
-    1.x only warns about it. Setting account_switch_key, even to an empty
-    string, settles the question.
-    """
-    if params.get("account_switch_key") is not None:
-        return None
-    if os.environ.get("AKAMAI_ACCOUNT_KEY"):
-        return "the AKAMAI_ACCOUNT_KEY environment variable"
-    if params["edge_config"] and EdgeRc(params["edge_config"]).get(params["section"], "account_key", fallback=None):
-        return f"account_key in the {params['section']} section of {params['edge_config']}"
-    return None
+    return session, baseurl, account_switch_key or None
 
 
 class AkamaiRequestError(Exception):
@@ -215,3 +205,29 @@ def parse_response_body(response):
         return response.json()
     except ValueError:
         return response.text
+
+
+def describe_failure(response, body):
+    """One line describing a failed response, e.g. 'HTTP 409 Conflict: Zone already exists: ...'.
+
+    Akamai error bodies are usually RFC 9457 problem details; their title,
+    detail and errors[] are included. A text body is included, shortened.
+    """
+    message = f"HTTP {response.status_code}"
+    if response.reason:
+        message += f" {response.reason}"
+    details = []
+    if isinstance(body, dict):
+        details = [str(body[key]) for key in ("title", "detail") if body.get(key)]
+        errors = body.get("errors")
+        if isinstance(errors, list) and errors:
+            described = [str(error.get("detail") or error.get("title") or error) if isinstance(error, dict) else str(error) for error in errors[:5]]
+            if len(errors) > 5:
+                described.append(f"and {len(errors) - 5} more")
+            details.append("; ".join(described))
+    elif isinstance(body, str) and body.strip():
+        text = " ".join(body.split())
+        details = [text if len(text) <= 200 else text[:197] + "..."]
+    if details:
+        message += ": " + ": ".join(details)
+    return message

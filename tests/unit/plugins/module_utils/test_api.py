@@ -145,37 +145,29 @@ def write_edgerc(tmp_path, extra=""):
     return str(edgerc)
 
 
-@pytest.mark.parametrize(("option", "expected"), [(None, None), ("", None), ("1-OPTION", "1-OPTION")])
-def test_only_the_option_sets_the_account_switch_key(tmp_path, monkeypatch, option, expected):
-    # 2.0.0 will also read these two; sending them in 1.x would silently switch accounts.
-    monkeypatch.setenv("AKAMAI_ACCOUNT_KEY", "1-ENV")
-    edgerc = write_edgerc(tmp_path, "account_key = 1-FROMRC\n")
-
-    assert api.open_session(params(edge_config=edgerc, account_switch_key=option))[2] == expected
-    assert "fallback" not in api.AUTH_ARGUMENT_SPEC["account_switch_key"]
-
-
 @pytest.mark.parametrize(
-    ("option", "env", "edgerc_line", "expected"),
+    ("option", "edgerc_line", "expected"),
     [
-        (None, None, "", None),
-        (None, "", "", None),
-        (None, "1-ENV", "account_key = 1-FROMRC\n", "the AKAMAI_ACCOUNT_KEY environment variable"),
-        (None, None, "account_key = 1-FROMRC\n", "account_key in the default section of "),
-        (None, None, "account-key = 1-FROMRC\n", "account_key in the default section of "),
-        ("", "1-ENV", "account_key = 1-FROMRC\n", None),
-        ("1-OPTION", "1-ENV", "account_key = 1-FROMRC\n", None),
+        (None, "", None),
+        (None, "account_key = 1-FROMRC\n", "1-FROMRC"),
+        (None, "account-key = 1-FROMRC\n", "1-FROMRC"),
+        ("1-OPTION", "account_key = 1-FROMRC\n", "1-OPTION"),
+        ("", "account_key = 1-FROMRC\n", None),
     ],
 )
-def test_unused_account_switch_key(tmp_path, monkeypatch, option, env, edgerc_line, expected):
-    monkeypatch.delenv("AKAMAI_ACCOUNT_KEY", raising=False)
-    if env is not None:
-        monkeypatch.setenv("AKAMAI_ACCOUNT_KEY", env)
+def test_account_switch_key_option_wins_over_edgerc(tmp_path, option, edgerc_line, expected):
     edgerc = write_edgerc(tmp_path, edgerc_line)
-    if expected and expected.endswith(" of "):
-        expected += edgerc
+    account_switch_key = api.open_session(params(edge_config=edgerc, account_switch_key=option))[2]
+    assert account_switch_key == expected
 
-    assert api.unused_account_switch_key(params(edge_config=edgerc, account_switch_key=option)) == expected
+
+def test_account_switch_key_falls_back_to_the_environment(monkeypatch):
+    from ansible.module_utils.basic import env_fallback
+
+    monkeypatch.setenv("AKAMAI_ACCOUNT_KEY", "1-ENV")
+    fallback, args = api.AUTH_ARGUMENT_SPEC["account_switch_key"]["fallback"]
+    assert fallback is env_fallback
+    assert fallback(*args) == "1-ENV"
 
 
 @patch.object(api, "EdgeGridAuth", create=True)
@@ -368,3 +360,37 @@ def test_negative_retry_options_fail(name):
 def test_retry_defaults_match_the_doc_fragment():
     defaults = {name: spec["default"] for name, spec in api.RETRY_ARGUMENT_SPEC.items()}
     assert defaults == {"max_retries": 0, "retry_on_status": [429, 503], "retry_delay": 5, "retry_max_delay": 600}
+
+
+def failed_response(status, reason):
+    response = fake_response()
+    response.status_code = status
+    response.reason = reason
+    return response
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({}, "HTTP 409 Conflict"),
+        ({"title": "Zone already exists"}, "HTTP 409 Conflict: Zone already exists"),
+        (
+            {"title": "Zone already exists", "detail": "example.org exists in contract 1-ABC"},
+            "HTTP 409 Conflict: Zone already exists: example.org exists in contract 1-ABC",
+        ),
+        ({"errors": ["a", "b"]}, "HTTP 409 Conflict: a; b"),
+        (
+            {"title": "Invalid", "errors": [{"detail": str(n)} for n in range(7)]},
+            "HTTP 409 Conflict: Invalid: 0; 1; 2; 3; 4; and 2 more",
+        ),
+        ("  <html>\n  conflict\n</html> ", "HTTP 409 Conflict: <html> conflict </html>"),
+        ("x" * 300, "HTTP 409 Conflict: " + "x" * 197 + "..."),
+        ([1, 2], "HTTP 409 Conflict"),
+    ],
+)
+def test_describe_failure(body, expected):
+    assert api.describe_failure(failed_response(409, "Conflict"), body) == expected
+
+
+def test_describe_failure_without_a_reason_phrase():
+    assert api.describe_failure(failed_response(599, ""), {"title": "Odd"}) == "HTTP 599: Odd"
