@@ -9,8 +9,8 @@ bugfixes:
     as text in ``msg`` instead of failing with a JSON decoding traceback
     (https://github.com/SilexDataTeam/silexdata.akamai/issues/10).
   - >-
-    manage_akamai - send the ``headers`` option with the request. It was accepted but ignored. It now takes a
-    dictionary, and a header given there replaces the module's default of the same name, such as ``Content-Type``
+    manage_akamai - send the ``headers`` option with the request when it is a dictionary. It was accepted but ignored.
+    A header given there replaces the module's default of the same name, such as ``Content-Type``
     (https://github.com/SilexDataTeam/silexdata.akamai/issues/10).
   - >-
     manage_akamai - fail with a message naming the method and URL when the request cannot be sent at all, for example
@@ -29,17 +29,18 @@ minor_changes:
   - manage_akamai - add the ``query`` option for query parameters, such as ``contractId`` and ``gid``.
   - manage_akamai - add the ``DELETE`` and ``HEAD`` methods.
   - >-
-    manage_akamai - add the ``account_switch_key`` option, sent as the ``accountSwitchKey`` query parameter. It falls
-    back to the ``AKAMAI_ACCOUNT_KEY`` environment variable, then to ``account_key`` in the ``edge_config`` section.
+    manage_akamai - add the ``account_switch_key`` option, sent as the ``accountSwitchKey`` query parameter.
   - >-
     manage_akamai - return the response's ``status``, ``url`` and ``response_headers``, for example ``Location`` and
     ``ETag`` (https://github.com/SilexDataTeam/silexdata.akamai/issues/10).
-  - manage_akamai - validate the request body in check mode too, so check mode reports a body that would be rejected.
+  - >-
+    manage_akamai - validate the request body in check mode too, so check mode reports a body that would be rejected.
+    A body file that does not exist gives a warning in check mode, because an earlier task may create it.
   - >-
     manage_akamai - add the ``max_retries``, ``retry_on_status``, ``retry_delay`` and ``retry_max_delay`` options to
     retry rate-limited (``429``) and unavailable (``503``) responses with exponential backoff and jitter, honouring
     ``Retry-After``. Retries are off by default. A ``403`` added to ``retry_on_status`` waits at least 600 seconds,
-    the length of Property Manager's block for exceeding its per-IP rate limit. The new ``attempts`` return value
+    the length of Property Manager's block for exceeding its per-IP rate limit. The new ``request_attempts`` return value
     counts the requests sent.
 deprecated_features:
   - >-
@@ -49,6 +50,14 @@ deprecated_features:
     manage_akamai - without ``status_code``, an HTTP status of 400 or above other than 400, 401 and 404 is still
     treated as success, now with a deprecation warning. From 2.0.0 every status of 400 or above will fail unless it is
     listed in ``status_code`` (https://github.com/SilexDataTeam/silexdata.akamai/issues/10).
+  - >-
+    manage_akamai - a ``headers`` value that is not a dictionary is still ignored, now with a deprecation warning. From
+    2.0.0 it will fail the task.
+  - >-
+    manage_akamai - an account switch key in the ``AKAMAI_ACCOUNT_KEY`` environment variable, or in ``account_key`` in
+    the ``edge_config`` section, is still ignored, now with a deprecation warning. From 2.0.0 it will be sent when
+    ``account_switch_key`` is not set, which can change the account that requests apply to. Set ``account_switch_key``
+    to the key to use it now, or to an empty string to never send one.
 trivial:
   - >-
     Rewrite ``docs/manage_akamai_module.md`` for the 1.2.0 options, and drop its outdated Python 2.7 requirements and

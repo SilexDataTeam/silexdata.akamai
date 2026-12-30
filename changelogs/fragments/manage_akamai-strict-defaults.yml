@@ -15,6 +15,14 @@ breaking_changes:
     manage_akamai - on failure, ``msg`` is now a one-line description of the error built from the response's problem
     details, such as ``HTTP 409 Conflict: Zone already exists``. The error body itself is in the new
     ``response_body`` return value. Tasks that read fields of a failed task's ``msg`` should read ``response_body``.
+  - >-
+    manage_akamai - ``headers`` must be a dictionary. A value in any other form, which used to be ignored, now fails the
+    task.
+  - >-
+    manage_akamai - when ``account_switch_key`` is not set, the account switch key now comes from the
+    ``AKAMAI_ACCOUNT_KEY`` environment variable, then from ``account_key`` in the ``edge_config`` section. Before, both
+    were ignored, so a task on a host that sets either one now applies to that account. Set ``account_switch_key`` to an
+    empty string to send no key.
 minor_changes:
   - >-
     manage_akamai - return the response body in ``response_body`` on success and on failure. ``msg`` still holds it on

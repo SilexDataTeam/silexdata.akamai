@@ -102,7 +102,7 @@ def fake_response(content=b"", content_type=None):
         (b'{"title": "Conflict"}', "application/problem+json", {"title": "Conflict"}),
         (b'[1, 2]', None, [1, 2]),
         (b"example.org. 300 IN A 192.0.2.1\n", "text/dns", "example.org. 300 IN A 192.0.2.1\n"),
-        (b'{"looks": "like json"}', "text/csv", '{"looks": "like json"}'),
+        (b'{"status": 400}', "text/plain", {"status": 400}),
         (b"not json", "application/json", "not json"),
     ],
 )
@@ -152,12 +152,22 @@ def write_edgerc(tmp_path, extra=""):
         (None, "account_key = 1-FROMRC\n", "1-FROMRC"),
         (None, "account-key = 1-FROMRC\n", "1-FROMRC"),
         ("1-OPTION", "account_key = 1-FROMRC\n", "1-OPTION"),
+        ("", "account_key = 1-FROMRC\n", None),
     ],
 )
 def test_account_switch_key_option_wins_over_edgerc(tmp_path, option, edgerc_line, expected):
     edgerc = write_edgerc(tmp_path, edgerc_line)
     account_switch_key = api.open_session(params(edge_config=edgerc, account_switch_key=option))[2]
     assert account_switch_key == expected
+
+
+def test_account_switch_key_falls_back_to_the_environment(monkeypatch):
+    from ansible.module_utils.basic import env_fallback
+
+    monkeypatch.setenv("AKAMAI_ACCOUNT_KEY", "1-ENV")
+    fallback, args = api.AUTH_ARGUMENT_SPEC["account_switch_key"]["fallback"]
+    assert fallback is env_fallback
+    assert fallback(*args) == "1-ENV"
 
 
 @patch.object(api, "EdgeGridAuth", create=True)
@@ -182,15 +192,6 @@ def test_an_explicit_accountswitchkey_is_not_overridden(_mock_auth, endpoint, qu
     client.request("GET", endpoint, params=query)
 
     assert client.session.request.call_args[1].get("params") == query
-
-
-def test_account_switch_key_falls_back_to_the_environment(monkeypatch):
-    from ansible.module_utils.basic import env_fallback
-
-    monkeypatch.setenv("AKAMAI_ACCOUNT_KEY", "1-ENV")
-    fallback, args = api.AUTH_ARGUMENT_SPEC["account_switch_key"]["fallback"]
-    assert fallback is env_fallback
-    assert fallback(*args) == "1-ENV"
 
 
 def status_response(status, retry_after=None):
