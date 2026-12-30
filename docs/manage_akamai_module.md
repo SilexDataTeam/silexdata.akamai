@@ -40,9 +40,9 @@ Pass them in one of two ways:
 - `edge_auth` - a dictionary with `host`, `client_token`, `client_secret`
   and `access_token`.
 
-An API client that manages several accounts sets `account_switch_key`. If
-that is not set, the module uses the `AKAMAI_ACCOUNT_KEY` environment
-variable, then `account_key` in the `.edgerc` section.
+An API client that manages several accounts sets `account_switch_key`. The
+`AKAMAI_ACCOUNT_KEY` environment variable and `account_key` in the `.edgerc`
+section are not used before 2.0.0; the module warns when it finds one.
 
 ## Options
 
@@ -60,7 +60,7 @@ variable, then `account_key` in the `.edgerc` section.
 
 The response body comes back in `msg`: parsed JSON, `{}` when the body is
 empty (for example `204 No Content`), or text when it is not JSON. The
-module also returns `status`, `url`, `attempts` and `response_headers`.
+module also returns `status`, `url`, `request_attempts` and `response_headers`.
 
 ## Example: an Edge DNS zone
 
@@ -102,7 +102,13 @@ module also returns `status`, `url`, `attempts` and `response_headers`.
   task, as before, and any other status of 400 or above is treated as
   success with a deprecation warning. From 2.0.0, every status of 400 or
   above will fail unless `status_code` lists it.
-- **`headers` is sent.** It used to be accepted and ignored.
+- **`headers` is sent.** It used to be accepted and ignored. A value that
+  is not a dictionary is still ignored, with a deprecation warning, and will
+  fail from 2.0.0.
+- **Set `account_switch_key`** if the environment sets `AKAMAI_ACCOUNT_KEY`
+  or the `.edgerc` section has `account_key`. Both are ignored, with a
+  deprecation warning, until 2.0.0 starts to send them. Set it to an empty
+  string to keep using the API client's own account.
 
 ## Acknowledgements
 

@@ -45,10 +45,15 @@ def set_module_args(args):
 
 
 DEPRECATIONS = []
+WARNINGS = []
 
 
 def deprecate(self, msg, *args, **kwargs):
     DEPRECATIONS.append({"msg": msg, **kwargs})
+
+
+def warn(self, warning, *args, **kwargs):
+    WARNINGS.append(warning)
 
 
 @pytest.fixture(autouse=True)
@@ -58,6 +63,9 @@ def patch_ansible_module(monkeypatch):
     # The real exit_json/fail_json add these to the result as "deprecations".
     DEPRECATIONS.clear()
     monkeypatch.setattr(basic.AnsibleModule, "deprecate", deprecate)
+    WARNINGS.clear()
+    monkeypatch.setattr(basic.AnsibleModule, "warn", warn)
+    monkeypatch.delenv("AKAMAI_ACCOUNT_KEY", raising=False)
 
 
 EDGE_AUTH = {
@@ -109,6 +117,8 @@ def run_module(args, check_mode=False):
         result = exc.args[0]
         if DEPRECATIONS:
             result["deprecations"] = list(DEPRECATIONS)
+        if WARNINGS:
+            result["warnings"] = list(WARNINGS)
         return isinstance(exc, AnsibleFailJson), result
     raise AssertionError("module exited without exit_json or fail_json")
 
@@ -176,14 +186,14 @@ def test_get_success(session):
 
 
 def test_get_with_edge_config(session):
-    api.EdgeRc.return_value.get.return_value = "akab-from-edgerc.luna.akamaiapis.net"
+    api.EdgeRc.return_value.get.side_effect = lambda section, name, fallback=None: {"host": "akab-from-edgerc.luna.akamaiapis.net"}.get(name, fallback)
     session.request.return_value = fake_response(200, {"result": "ok"})
 
     failed, result = run_module({"endpoint": "/test", "method": "GET", "edge_config": "/fake/.edgerc"})
 
     assert not failed
     assert result["msg"] == {"result": "ok"}
-    api.EdgeRc.assert_called_once_with("/fake/.edgerc")
+    api.EdgeRc.assert_called_with("/fake/.edgerc")
     assert sent(session)[1] == "https://akab-from-edgerc.luna.akamaiapis.net/test"
 
 
@@ -266,6 +276,28 @@ def test_headers_are_sent_and_override_defaults_case_insensitively(session):
         "Content-Type": "application/vnd.akamai.papirules.latest+json",
         "PAPI-Use-Prefixes": "True",
     }
+
+
+def test_headers_accept_a_json_object_as_text(session):
+    session.request.return_value = fake_response(200, {})
+
+    result = run_module({"endpoint": "/test", "method": "GET", "headers": '{"PAPI-Use-Prefixes": "true"}'})[1]
+
+    assert sent(session)[2]["headers"]["PAPI-Use-Prefixes"] == "true"
+    assert "deprecations" not in result
+
+
+@pytest.mark.parametrize("headers", ["Content-Type: text/plain", "", "[1]", [{"Content-Type": "text/plain"}]])
+def test_headers_in_other_forms_are_still_ignored_but_deprecated(session, headers):
+    session.request.return_value = fake_response(200, {})
+
+    failed, result = run_module({"endpoint": "/test", "method": "GET", "headers": headers})
+
+    assert not failed
+    assert sent(session)[2]["headers"] == {"content-type": "application/json"}
+    [deprecation] = result["deprecations"]
+    assert "headers is not a dictionary" in deprecation["msg"]
+    assert (deprecation["version"], deprecation["collection_name"]) == ("2.0.0", "silexdata.akamai")
 
 
 def test_default_content_type_is_kept_without_headers(session):
@@ -487,10 +519,22 @@ def test_check_mode_for_new_methods(session, method, changed):
     session.request.assert_not_called()
 
 
-def test_check_mode_still_validates_the_body(session):
-    failed, result = run_module({"endpoint": "/test", "method": "POST", "body": "not json"}, check_mode=True)
+def test_check_mode_still_validates_the_body(session, tmp_path):
+    body_file = tmp_path / "body.json"
+    body_file.write_text("not json")
 
-    assert failed
+    for body in ({"src": str(body_file)}, {"body": {"a": 1}, "body_format": "raw"}):
+        assert run_module({"endpoint": "/test", "method": "POST", **body}, check_mode=True)[0]
+    session.request.assert_not_called()
+
+
+@pytest.mark.parametrize("option", ["src", "body"])
+def test_check_mode_accepts_a_body_file_that_an_earlier_task_would_create(session, tmp_path, option):
+    failed, result = run_module({"endpoint": "/test", "method": "POST", option: str(tmp_path / "later.json")}, check_mode=True)
+
+    assert not failed
+    assert result["changed"] is True
+    assert len(result["warnings"]) == 1
     session.request.assert_not_called()
 
 
@@ -502,12 +546,40 @@ def test_account_switch_key_reaches_the_request(session):
     assert sent(session)[2]["params"] == {"accountSwitchKey": "1-ABC"}
 
 
-def test_attempts_is_returned(session):
+def test_a_key_in_the_environment_is_not_sent_but_deprecated(session, monkeypatch):
+    monkeypatch.setenv("AKAMAI_ACCOUNT_KEY", "1-ENV")
+    session.request.return_value = fake_response(200, {})
+
+    result = run_module({"endpoint": "/papi/v1/contracts", "method": "GET"})[1]
+
+    assert "params" not in sent(session)[2]
+    [deprecation] = result["deprecations"]
+    assert "AKAMAI_ACCOUNT_KEY environment variable was ignored" in deprecation["msg"]
+    assert (deprecation["version"], deprecation["collection_name"]) == ("2.0.0", "silexdata.akamai")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"account_switch_key": ""},
+        {"account_switch_key": "1-ABC"},
+        {"query": {"accountSwitchKey": "1-ABC"}},
+        {"endpoint": "/test?accountSwitchKey=1-ABC"},
+    ],
+)
+def test_no_deprecation_when_the_task_decides_the_account(session, monkeypatch, args):
+    monkeypatch.setenv("AKAMAI_ACCOUNT_KEY", "1-ENV")
+    session.request.return_value = fake_response(200, {})
+
+    assert "deprecations" not in run_module({"endpoint": "/test", "method": "GET", **args})[1]
+
+
+def test_request_attempts_is_returned(session):
     session.request.return_value = fake_response(200, {})
 
     result = run_module({"endpoint": "/test", "method": "GET"})[1]
 
-    assert result["attempts"] == 1
+    assert result["request_attempts"] == 1
 
 
 def test_retries_reach_the_client(session, monkeypatch):
@@ -518,7 +590,7 @@ def test_retries_reach_the_client(session, monkeypatch):
 
     assert not failed
     assert result["msg"] == {"ok": True}
-    assert result["attempts"] == 2
+    assert result["request_attempts"] == 2
 
 
 def test_negative_max_retries_fails_before_sending(session):

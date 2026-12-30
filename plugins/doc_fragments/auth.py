@@ -53,8 +53,10 @@ options:
       - Account switch key, for an API client that manages more than one account (for example a partner or Akamai
         internal client). It is sent as the C(accountSwitchKey) query parameter on every request, unless the request
         already sets that parameter.
-      - If not set, the E(AKAMAI_ACCOUNT_KEY) environment variable is used, then C(account_key) in the O(edge_config)
-        section, as Akamai's EdgeGrid documentation describes.
+      - From 2.0.0, when this is not set, the E(AKAMAI_ACCOUNT_KEY) environment variable will be used, then C(account_key)
+        in the O(edge_config) section, as Akamai's EdgeGrid documentation describes. Until then both are ignored, with a
+        deprecation warning when either is set.
+      - Set this to the key to use it now, or to an empty string to never send one. Either one stops the warning.
       - A few Akamai APIs do not accept C(accountSwitchKey). Leave this unset for those.
     required: false
     type: str

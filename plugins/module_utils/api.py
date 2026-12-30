@@ -9,13 +9,14 @@ from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
 
+import os
 import random
 import time
 import traceback
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin
 
-from ansible.module_utils.basic import env_fallback, missing_required_lib
+from ansible.module_utils.basic import missing_required_lib
 
 REQUESTS_IMP_ERR = None
 try:
@@ -55,7 +56,6 @@ AUTH_ARGUMENT_SPEC = {
         "required": False,
         "type": "str",
         "no_log": False,
-        "fallback": (env_fallback, ["AKAMAI_ACCOUNT_KEY"]),
     },
 }
 
@@ -109,21 +109,16 @@ def retry_after_seconds(response, now=None):
 def open_session(params):
     """Return an EdgeGrid-signed requests session, the API base URL and the account switch key.
 
-    The account switch key is the account_switch_key option (or the
-    AKAMAI_ACCOUNT_KEY environment variable), falling back to the edgerc
-    section's account_key, as Akamai's EdgeGrid documentation describes.
-    The EdgeGrid library itself never reads account_key.
+    The account switch key is only ever the account_switch_key option; see
+    unused_account_switch_key for the other places Akamai's tools read it from.
     """
     session = requests.Session()
-    account_switch_key = params.get("account_switch_key")
 
     if params["edge_config"]:
         edgerc = EdgeRc(params["edge_config"])
         section = params["section"]
         baseurl = f"https://{edgerc.get(section, 'host')}"
         session.auth = EdgeGridAuth.from_edgerc(edgerc, section)
-        if not account_switch_key:
-            account_switch_key = edgerc.get(section, "account_key", fallback=None)
 
     if params["edge_auth"]:
         baseurl = f"https://{params['edge_auth']['host']}"
@@ -133,7 +128,23 @@ def open_session(params):
             access_token=params["edge_auth"]['access_token'],
         )
 
-    return session, baseurl, account_switch_key or None
+    return session, baseurl, params.get("account_switch_key") or None
+
+
+def unused_account_switch_key(params):
+    """Name the place an account switch key is set that 1.x ignores and 2.0.0 will use, or None.
+
+    Sending such a key would point an existing playbook at another account, so
+    1.x only warns about it. Setting account_switch_key, even to an empty
+    string, settles the question.
+    """
+    if params.get("account_switch_key") is not None:
+        return None
+    if os.environ.get("AKAMAI_ACCOUNT_KEY"):
+        return "the AKAMAI_ACCOUNT_KEY environment variable"
+    if params["edge_config"] and EdgeRc(params["edge_config"]).get(params["section"], "account_key", fallback=None):
+        return f"account_key in the {params['section']} section of {params['edge_config']}"
+    return None
 
 
 class AkamaiRequestError(Exception):
@@ -194,16 +205,13 @@ def merge_headers(defaults, extra):
 def parse_response_body(response):
     """Return the response body: parsed JSON, {} when empty, otherwise the text.
 
-    Many Akamai operations answer 204 No Content, and some return non-JSON
-    media types such as text/dns zone files, so the body is only parsed as
-    JSON when it has one and it is (or claims to be) JSON.
+    Many Akamai operations answer 204 No Content, and some return bodies that
+    are not JSON, such as text/dns zone files. The Content-Type is not
+    consulted, so JSON labelled as something else is still parsed.
     """
     if not response.content:
         return {}
-    content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-    if not content_type or content_type == "application/json" or content_type.endswith("+json"):
-        try:
-            return response.json()
-        except ValueError:
-            pass
-    return response.text
+    try:
+        return response.json()
+    except ValueError:
+        return response.text

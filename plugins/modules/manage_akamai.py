@@ -74,9 +74,11 @@ options:
       - Additional headers to submit with the HTTP request, for example C(Accept), C(If-Match) or C(PAPI-Use-Prefixes).
       - Header names are case-insensitive. A header given here replaces the module's default of the same name,
         such as C(Content-Type).
-      - Before 1.2.0 this option was accepted but ignored.
+      - Must be a dictionary. Before 1.2.0 this option was accepted in any form but ignored.
+      - Deprecated, to be removed in 2.0.0. A value that is not a dictionary, such as plain text or a list, is
+        still ignored, with a deprecation warning. From 2.0.0 it will fail the task.
     required: false
-    type: dict
+    type: raw
   status_code:
     description:
       - HTTP status codes that count as success. Any other status fails the task.
@@ -97,6 +99,8 @@ attributes:
     support: full
     details:
       - No request is sent. A change is reported for every method except V(GET) and V(HEAD).
+      - The request body is validated, except for a file that does not exist, which gives a warning because an earlier
+        task may create it outside check mode.
   diff_mode:
     description: Returns details of what changed, or would change in check mode, when run in diff mode.
     support: none
@@ -218,8 +222,10 @@ url:
   returned: when a request was sent
   sample: https://akab-xxxxxxxx.luna.akamaiapis.net/config-dns/v2/zones?contractId=1-ABCDE&gid=12345
   version_added: 1.2.0
-attempts:
-  description: How many times the request was sent, counting retries.
+request_attempts:
+  description:
+    - How many times this run of the module sent the request, counting retries made by O(max_retries).
+    - Ansible's own C(attempts), set on tasks that use C(until), counts runs of the task instead.
   type: int
   returned: when a request was sent
   sample: 1
@@ -250,6 +256,7 @@ from ansible_collections.silexdata.akamai.plugins.module_utils.api import (
     check_retry_params,
     merge_headers,
     parse_response_body,
+    unused_account_switch_key,
 )
 
 COLLECTION = "silexdata.akamai"
@@ -276,6 +283,9 @@ def build_body(module):
             with open(src, "rb") as f:
                 content = f.read()
         except OSError as exc:
+            if module.check_mode and isinstance(exc, FileNotFoundError):
+                module.warn(f"src {src} does not exist, so it was not validated. It must exist when the task runs outside check mode.")
+                return {}
             module.fail_json(msg=f"Cannot read src {src}: {exc}")
         if body_format == "raw":
             return {"data": content}
@@ -303,9 +313,33 @@ def build_body(module):
         try:
             return {"json": json.loads(body)}
         except ValueError:
-            module.fail_json(msg="body is a string that is neither valid JSON nor the path of an existing file.")
+            message = "body is a string that is neither valid JSON nor the path of an existing file."
+            if module.check_mode:
+                module.warn(f"{message} The task will fail outside check mode unless an earlier task creates the file.")
+                return {}
+            module.fail_json(msg=message)
 
     return {"json": body}
+
+
+def get_headers(module):
+    """Return the headers option as a dictionary, ignoring forms that 1.1.x accepted and never sent."""
+    headers = module.params["headers"]
+    if headers is None or isinstance(headers, dict):
+        return headers
+    if isinstance(headers, str):
+        try:
+            parsed = json.loads(headers)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+    module.deprecate(
+        "headers is not a dictionary, so it was ignored. From 2.0.0, headers must be a dictionary.",
+        version="2.0.0",
+        collection_name=COLLECTION,
+    )
+    return None
 
 
 def build_request(module):
@@ -313,7 +347,7 @@ def build_request(module):
     params = module.params
     kwargs = build_body(module)
     defaults = {"content-type": "application/json"} if params["body_format"] == "json" else {}
-    kwargs["headers"] = merge_headers(defaults, params["headers"])
+    kwargs["headers"] = merge_headers(defaults, get_headers(module))
     if params["query"]:
         kwargs["params"] = params["query"]
     return kwargs
@@ -335,6 +369,22 @@ def request_failed(module, status):
     return False
 
 
+def check_account_switch_key(module):
+    """Warn where 2.0.0 will send an account switch key that 1.x ignores."""
+    params = module.params
+    if "accountSwitchKey" in (params["query"] or {}) or "accountSwitchKey=" in params["endpoint"]:
+        return
+    source = unused_account_switch_key(params)
+    if source:
+        module.deprecate(
+            f"The account switch key in {source} was ignored because account_switch_key is not set. From 2.0.0 it will be "
+            "sent, which can change the account that requests apply to. Set account_switch_key to the key to use it now, "
+            "or to an empty string to never send one.",
+            version="2.0.0",
+            collection_name=COLLECTION,
+        )
+
+
 def main():
     fields = {
         "endpoint": {"required": True, "type": "str"},
@@ -343,7 +393,7 @@ def main():
         "body": {"required": False, "type": "raw"},
         "src": {"required": False, "type": "path"},
         "body_format": {"required": False, "type": "str", "choices": ["json", "raw"], "default": "json"},
-        "headers": {"required": False, "type": "dict"},
+        "headers": {"required": False, "type": "raw"},
         "status_code": {"required": False, "type": "list", "elements": "int"},
     }
     fields.update(AUTH_ARGUMENT_SPEC)
@@ -367,17 +417,18 @@ def main():
     if module.check_mode:
         module.exit_json(changed=method not in READ_ONLY_METHODS, msg={})
 
+    check_account_switch_key(module)
     client = AkamaiClient(module.params)
     try:
         response = client.request(method, module.params["endpoint"], **kwargs)
     except AkamaiRequestError as exc:
-        module.fail_json(msg=str(exc), attempts=client.attempts)
+        module.fail_json(msg=str(exc), request_attempts=client.attempts)
 
     result = {
         "msg": parse_response_body(response),
         "status": response.status_code,
         "url": response.url,
-        "attempts": client.attempts,
+        "request_attempts": client.attempts,
         "response_headers": dict(response.headers),
     }
 

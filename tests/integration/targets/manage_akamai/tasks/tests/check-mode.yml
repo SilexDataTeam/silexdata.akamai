@@ -103,3 +103,35 @@
       ansible.builtin.file:
         path: "{{ manage_akamai_check_mode_body_file.path }}"
         state: absent
+
+- name: Check-mode | POST a src file that an earlier task would create
+  silexdata.akamai.manage_akamai:
+    method: POST
+    endpoint: "{{ manage_akamai_endpoint }}"
+    src: /tmp/manage-akamai-not-created-yet.json
+    edge_auth: "{{ manage_akamai_edge_auth }}"
+  check_mode: true
+  register: manage_akamai_check_mode_missing_src
+  ignore_errors: true
+
+- name: Check-mode | POST a body path that an earlier task would create
+  silexdata.akamai.manage_akamai:
+    method: POST
+    endpoint: "{{ manage_akamai_endpoint }}"
+    body: /tmp/manage-akamai-not-created-yet.json
+    edge_auth: "{{ manage_akamai_edge_auth }}"
+  check_mode: true
+  register: manage_akamai_check_mode_missing_body_path
+  ignore_errors: true
+
+- name: Check-mode | Assert a missing body file predicts a change with a warning
+  ansible.builtin.assert:
+    that:
+      - manage_akamai_check_mode_missing_src is changed
+      - manage_akamai_check_mode_missing_src.warnings | length == 1
+      - manage_akamai_check_mode_missing_body_path is changed
+      - manage_akamai_check_mode_missing_body_path.warnings | length == 1
+    fail_msg: >-
+      A body file that does not exist yet should not fail check mode:
+      {{ [manage_akamai_check_mode_missing_src, manage_akamai_check_mode_missing_body_path] }}
+    success_msg: "A missing body file gives a warning in check mode."
