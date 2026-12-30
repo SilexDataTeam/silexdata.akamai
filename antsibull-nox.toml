@@ -5,7 +5,7 @@
 # Run `nox -R` to reuse existing virtual environments (faster iterative runs).
 
 [collection]
-# Match the minimum Python version supported by ansible-core 2.14 controller.
+# Match the minimum Python version supported by ansible-core 2.16 controller.
 min_python_version = "3.10"
 
 # ---------------------------------------------------------------------------
@@ -71,8 +71,8 @@ run_no_trailing_whitespace = true
 # whole matrix sequentially, and the shared Nox workflow refuses that config.
 # Run them locally with `nox -e ansible-test-sanity`.
 default = false
-# Minimum ansible-core version matches galaxy.yml requires_ansible (>=2.14.0).
-min_version = "2.14"
+# Minimum ansible-core version matches galaxy.yml requires_ansible (>=2.16.0).
+min_version = "2.16"
 
 # ---------------------------------------------------------------------------
 # ansible-test units
@@ -81,7 +81,7 @@ min_version = "2.14"
 # Not default, for the same reason as ansible_test_sanity above.
 # Run locally with `nox -e ansible-test-units`.
 default = false
-min_version = "2.14"
+min_version = "2.16"
 
 # ---------------------------------------------------------------------------
 # Execution environment check
@@ -100,7 +100,7 @@ min_version = "2.14"
 # service availability via the setup_akamai_service_available fact.
 [sessions.ansible_test_integration_w_default_container]
 default = false
-min_version = "2.14"
+min_version = "2.16"
 
 # Map Ansible variables to environment variables so CI can inject credentials
 # without committing them.  Unset env vars leave the role defaults in place,

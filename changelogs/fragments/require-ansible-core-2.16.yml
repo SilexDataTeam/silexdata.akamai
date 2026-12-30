@@ -1,0 +1,5 @@
+---
+breaking_changes:
+  - >-
+    The collection now requires ansible-core 2.16 or later. Support for ansible-core 2.14 and 2.15, which are both
+    end of life, has been removed.
