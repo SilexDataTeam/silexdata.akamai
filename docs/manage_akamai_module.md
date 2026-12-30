@@ -42,7 +42,8 @@ Pass them in one of two ways:
 
 An API client that manages several accounts sets `account_switch_key`. If
 that is not set, the module uses the `AKAMAI_ACCOUNT_KEY` environment
-variable, then `account_key` in the `.edgerc` section.
+variable, then `account_key` in the `.edgerc` section. Set it to an empty
+string to use neither.
 
 ## Options
 
@@ -61,7 +62,7 @@ variable, then `account_key` in the `.edgerc` section.
 The response body comes back in `msg` and `response_body`: parsed JSON,
 `{}` when the body is empty (for example `204 No Content`), or text when it
 is not JSON. On failure, `msg` describes the error instead. The module also
-returns `status`, `url`, `attempts` and `response_headers`.
+returns `status`, `url`, `request_attempts` and `response_headers`.
 
 ## Example: an Edge DNS zone
 
@@ -100,10 +101,12 @@ returns `status`, `url`, `attempts` and `response_headers`.
 | --- | --- |
 | `body: /path/to/file.json` read the file | `src: /path/to/file.json`; a string `body` is the body itself |
 | Without `status_code`, only `400`, `401` and `404` failed | Without `status_code`, every status of 400 or above fails |
+| `headers` that were not a dictionary were ignored | `headers` must be a dictionary |
+| `AKAMAI_ACCOUNT_KEY` and the `.edgerc` `account_key` were ignored | Without `account_switch_key`, they choose the account that requests apply to; set `account_switch_key: ""` to use neither |
 | A failed task's `msg` was the error body | A failed task's `msg` describes the error, such as `HTTP 409 Conflict: Zone already exists`; the error body is in `response_body` |
 | `silexdata.akamai.akamai` redirected to `manage_akamai` | `silexdata.akamai.akamai` is removed; use `silexdata.akamai.manage_akamai` |
 
-1.2.0 warns about the first two wherever a task relies on them, so a
+1.2.0 warns about the first four wherever a task relies on them, so a
 playbook that runs on 1.2.0 without deprecation warnings needs only the
 last two rows checked.
 

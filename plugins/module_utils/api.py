@@ -112,7 +112,8 @@ def open_session(params):
     The account switch key is the account_switch_key option (or the
     AKAMAI_ACCOUNT_KEY environment variable), falling back to the edgerc
     section's account_key, as Akamai's EdgeGrid documentation describes.
-    The EdgeGrid library itself never reads account_key.
+    The EdgeGrid library itself never reads account_key. An empty string sends
+    no key and stops the fallback.
     """
     session = requests.Session()
     account_switch_key = params.get("account_switch_key")
@@ -122,7 +123,7 @@ def open_session(params):
         section = params["section"]
         baseurl = f"https://{edgerc.get(section, 'host')}"
         session.auth = EdgeGridAuth.from_edgerc(edgerc, section)
-        if not account_switch_key:
+        if account_switch_key is None:
             account_switch_key = edgerc.get(section, "account_key", fallback=None)
 
     if params["edge_auth"]:
@@ -194,19 +195,16 @@ def merge_headers(defaults, extra):
 def parse_response_body(response):
     """Return the response body: parsed JSON, {} when empty, otherwise the text.
 
-    Many Akamai operations answer 204 No Content, and some return non-JSON
-    media types such as text/dns zone files, so the body is only parsed as
-    JSON when it has one and it is (or claims to be) JSON.
+    Many Akamai operations answer 204 No Content, and some return bodies that
+    are not JSON, such as text/dns zone files. The Content-Type is not
+    consulted, so JSON labelled as something else is still parsed.
     """
     if not response.content:
         return {}
-    content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-    if not content_type or content_type == "application/json" or content_type.endswith("+json"):
-        try:
-            return response.json()
-        except ValueError:
-            pass
-    return response.text
+    try:
+        return response.json()
+    except ValueError:
+        return response.text
 
 
 def describe_failure(response, body):

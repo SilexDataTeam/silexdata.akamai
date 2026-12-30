@@ -73,7 +73,7 @@ options:
       - Additional headers to submit with the HTTP request, for example C(Accept), C(If-Match) or C(PAPI-Use-Prefixes).
       - Header names are case-insensitive. A header given here replaces the module's default of the same name,
         such as C(Content-Type).
-      - Before 1.2.0 this option was accepted but ignored.
+      - Before 1.2.0 this option was accepted but ignored. Before 2.0.0 a value that is not a dictionary was ignored.
     required: false
     type: dict
   status_code:
@@ -95,6 +95,8 @@ attributes:
     support: full
     details:
       - No request is sent. A change is reported for every method except V(GET) and V(HEAD).
+      - The request body is validated, except for an O(src) file that does not exist, which gives a warning because an
+        earlier task may create it outside check mode.
   diff_mode:
     description: Returns details of what changed, or would change in check mode, when run in diff mode.
     support: none
@@ -230,8 +232,10 @@ url:
   returned: when a request was sent
   sample: https://akab-xxxxxxxx.luna.akamaiapis.net/config-dns/v2/zones?contractId=1-ABCDE&gid=12345
   version_added: 1.2.0
-attempts:
-  description: How many times the request was sent, counting retries.
+request_attempts:
+  description:
+    - How many times this run of the module sent the request, counting retries made by O(max_retries).
+    - Ansible's own C(attempts), set on tasks that use C(until), counts runs of the task instead.
   type: int
   returned: when a request was sent
   sample: 1
@@ -278,6 +282,9 @@ def build_body(module):
             with open(src, "rb") as f:
                 content = f.read()
         except OSError as exc:
+            if module.check_mode and isinstance(exc, FileNotFoundError):
+                module.warn(f"src {src} does not exist, so it was not validated. It must exist when the task runs outside check mode.")
+                return {}
             module.fail_json(msg=f"Cannot read src {src}: {exc}")
         if body_format == "raw":
             return {"data": content}
@@ -357,7 +364,7 @@ def main():
     try:
         response = client.request(method, module.params["endpoint"], **kwargs)
     except AkamaiRequestError as exc:
-        module.fail_json(msg=str(exc), attempts=client.attempts)
+        module.fail_json(msg=str(exc), request_attempts=client.attempts)
 
     body = parse_response_body(response)
     result = {
@@ -365,7 +372,7 @@ def main():
         "response_body": body,
         "status": response.status_code,
         "url": response.url,
-        "attempts": client.attempts,
+        "request_attempts": client.attempts,
         "response_headers": dict(response.headers),
     }
 
